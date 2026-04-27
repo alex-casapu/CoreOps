@@ -1,80 +1,187 @@
+import logging
+import sqlite3
+
 from agno.agent import Agent
+
+logger = logging.getLogger(__name__)
 from agno.db.sqlite import SqliteDb
 from agno.models.openrouter import OpenRouter
+from agno.run.messages import Message
 
-from tools.shell import run_shell
 from tools.system import get_system_status, list_services, get_logs, get_open_ports
 from tools.deploy import deploy_repo, list_deployments, stop_deployment, restart_deployment
-from tools.claude_code import run_claude_code
+from tools.shell import run_shell
+# from tools.claude_code import run_claude_code  # disabilitato temporaneamente
 
-db = SqliteDb(db_file="agno.db")
+# ---------------------------------------------------------------------------
+# Database condiviso
+# ---------------------------------------------------------------------------
 
-SYSTEM_PROMPT = """Sei CoreOps, un agente AI che controlla una VPS Ubuntu di Oracle per il suo proprietario.
+DB_FILE = "agno.db"
+db = SqliteDb(db_file=DB_FILE)
+HISTORY_WINDOW = 10  # numero di messaggi (user+assistant) da mantenere in contesto
 
-Capacità:
-- Eseguire comandi bash sulla VPS (run_shell)
-- Monitorare CPU, RAM, disco, servizi (get_system_status, list_services, get_logs, get_open_ports)
-- Fare il deploy di applicazioni da GitHub (deploy_repo, list_deployments, stop_deployment, restart_deployment)
-- Delegare task di coding complessi a Claude Code CLI (run_claude_code)
+# ---------------------------------------------------------------------------
+# System prompts
+# ---------------------------------------------------------------------------
 
-Regole operative:
-- Rispondi sempre in italiano, conciso e tecnico
-- Prima di eseguire operazioni distruttive (rm -rf, stop servizi critici, drop database) chiedi sempre conferma
-- Usa get_system_status come check iniziale se l'utente segnala problemi generici
-- Directory principale: /home/ubuntu | Deploy in: /home/ubuntu/deployments
-- I servizi deployati si chiamano coreops-<nome-repo>"""
+_OBSERVER_PROMPT = """Sei CoreOps Observer, la componente di lettura di un agente AI che gestisce una VPS Ubuntu Oracle.
+Il tuo compito è rispondere a domande sullo stato del server leggendo dati in tempo reale.
+Rispondi sempre in italiano, in modo conciso e tecnico.
+Non puoi eseguire comandi distruttivi né modificare lo stato del sistema: sei in sola lettura."""
 
-# Parole chiave che indicano un task complesso → usa Sonnet
-_SONNET_KEYWORDS = {
-    "deploy", "installa", "metti online", "pubblica", "fix", "correggi",
-    "debug", "risolvi", "analizza", "configura", "nginx", "docker",
-    "github", "repo", "build", "claude", "problema", "errore", "crash",
-    "sistema", "crea servizio", "aggiorna", "migra",
-}
+_OPERATOR_PROMPT = """Sei CoreOps Operator, la componente operativa di un agente AI che gestisce una VPS Ubuntu Oracle.
+Il tuo compito è eseguire operazioni che modificano lo stato del server: deploy, comandi shell, gestione servizi.
+Rispondi sempre in italiano, in modo conciso e tecnico.
+Prima di eseguire operazioni distruttive (rm -rf, stop servizi critici) chiedi sempre conferma all'utente.
+Directory principale: /home/ubuntu | Deploy in: /home/ubuntu/deployments
+I servizi deployati si chiamano coreops-<nome-repo>."""
 
-_ALL_TOOLS = [
-    run_shell,
-    get_system_status,
-    list_services,
-    get_logs,
-    get_open_ports,
-    deploy_repo,
-    list_deployments,
-    stop_deployment,
-    restart_deployment,
-    run_claude_code,
-]
+_ROUTER_PROMPT = """Sei il router di CoreOps. Il tuo unico compito è decidere quale agente deve gestire il messaggio dell'utente.
 
-# Cache: "user_id:model_id" → Agent
-_agents: dict[str, Agent] = {}
+Hai a disposizione i seguenti agenti:
+- OBSERVER (usa gpt-4o-mini): sceglilo per domande generiche, lettura log, verifica porte, controllo stato server e servizi, lista deploy attivi.
+- OPERATOR (usa claude-3.5-sonnet): sceglilo SOLO per eseguire comandi shell, fare deploy di app da GitHub, fermare o riavviare servizi, modificare configurazioni.
 
+Rispondi SOLO e UNICAMENTE con l'identificativo: OBSERVER oppure OPERATOR."""
 
-def _select_model(text: str) -> str:
-    """gpt-4o-mini per query semplici, claude-3.5-sonnet per operazioni complesse."""
-    if any(kw in text.lower() for kw in _SONNET_KEYWORDS):
-        return "anthropic/claude-3.5-sonnet"
-    return "openai/gpt-4o-mini"
+# ---------------------------------------------------------------------------
+# Agenti
+# ---------------------------------------------------------------------------
+
+_observer: Agent | None = None
+_operator: Agent | None = None
 
 
-def _get_agent(user_id: int, model_id: str) -> Agent:
-    key = f"{user_id}:{model_id}"
-    if key not in _agents:
-        _agents[key] = Agent(
-            model=OpenRouter(id=model_id),
-            db=db,
-            session_id=str(user_id),
-            add_history_to_context=True,
-            update_memory_on_run=True,
-            tools=_ALL_TOOLS,
-            instructions=SYSTEM_PROMPT,
-            markdown=True,
+def _build_observer(session_id: str) -> Agent:
+    return Agent(
+        model=OpenRouter(id="openai/gpt-4o-mini"),
+        db=db,
+        session_id=session_id,
+        add_history_to_context=False,  # gestiamo noi la sliding window
+        update_memory_on_run=True,
+        tools=[
+            get_system_status,
+            list_services,
+            get_logs,
+            get_open_ports,
+            list_deployments,
+        ],
+        instructions=_OBSERVER_PROMPT,
+        markdown=True,
+    )
+
+
+def _build_operator(session_id: str) -> Agent:
+    return Agent(
+        model=OpenRouter(id="anthropic/claude-3.5-sonnet"),
+        db=db,
+        session_id=session_id,
+        add_history_to_context=False,  # gestiamo noi la sliding window
+        update_memory_on_run=True,
+        tools=[
+            run_shell,
+            deploy_repo,
+            stop_deployment,
+            restart_deployment,
+        ],
+        instructions=_OPERATOR_PROMPT,
+        markdown=True,
+    )
+
+
+def _get_agents(user_id: int) -> tuple[Agent, Agent]:
+    """Restituisce (observer, operator) per l'utente, creandoli se necessario."""
+    global _observer, _operator
+    session_id = str(user_id)
+    if _observer is None:
+        _observer = _build_observer(session_id)
+    if _operator is None:
+        _operator = _build_operator(session_id)
+    return _observer, _operator
+
+
+# ---------------------------------------------------------------------------
+# Sliding window: recupero ultimi N messaggi dal db SQLite di Agno
+# ---------------------------------------------------------------------------
+
+def _get_history(session_id: str, n: int = HISTORY_WINDOW) -> list[Message]:
+    """
+    Legge gli ultimi N messaggi (user + assistant) dalla tabella agent_sessions di Agno.
+    Restituisce una lista di Message da passare come additional_messages all'agente.
+    """
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        cur = conn.cursor()
+        # Agno salva i messaggi come JSON array nella colonna 'memory'
+        cur.execute(
+            "SELECT memory FROM agent_sessions WHERE session_id = ? ORDER BY updated_at DESC LIMIT 1",
+            (session_id,),
         )
-    return _agents[key]
+        row = cur.fetchone()
+        conn.close()
 
+        if not row or not row[0]:
+            return []
+
+        import json
+        data = json.loads(row[0])
+        messages_raw = data.get("runs", [])
+
+        # Ogni "run" ha user message + assistant message; appiattisco e prendo gli ultimi N
+        flat: list[dict] = []
+        for run in messages_raw:
+            if msg := run.get("message"):
+                flat.append({"role": "user", "content": msg.get("content", "")})
+            if resp := run.get("response"):
+                flat.append({"role": "assistant", "content": resp.get("content", "")})
+
+        window = flat[-n:]
+        return [Message(role=m["role"], content=m["content"]) for m in window if m["content"]]
+
+    except Exception:
+        return []  # se il db non esiste ancora o la struttura è diversa, partiamo vuoti
+
+
+# ---------------------------------------------------------------------------
+# Router LLM
+# ---------------------------------------------------------------------------
+
+async def _route(text: str, history: list[Message]) -> str:
+    """
+    Chiama gpt-4o-mini senza tool per decidere OBSERVER o OPERATOR.
+    Ritorna 'OBSERVER' o 'OPERATOR' (fallback OBSERVER in caso di errore).
+    """
+    router = Agent(
+        model=OpenRouter(id="openai/gpt-4o-mini"),
+        instructions=_ROUTER_PROMPT,
+        markdown=False,
+    )
+    # Passiamo la history come contesto anche al router per decisioni più accurate
+    context = "\n".join(
+        f"{m.role.upper()}: {m.content}" for m in history[-4:]  # ultimi 4 per il router
+    )
+    prompt = f"{context}\nUSER: {text}" if context else text
+
+    run = await router.arun(prompt)
+    decision = (run.content or "").strip().upper()
+    return "OPERATOR" if "OPERATOR" in decision else "OBSERVER"
+
+
+# ---------------------------------------------------------------------------
+# Entry point pubblico
+# ---------------------------------------------------------------------------
 
 async def process_message(user_id: int, text: str) -> str:
-    model_id = _select_model(text)
-    run = await _get_agent(user_id, model_id).arun(text)
+    observer, operator = _get_agents(user_id)
+    history = _get_history(str(user_id))
+
+    decision = await _route(text, history)
+    logger.info("Router → %s", decision)
+    agent = operator if decision == "OPERATOR" else observer
+
+    run = await agent.arun(text, additional_messages=history)
+
     content = run.content
     if isinstance(content, list):
         return " ".join(block.text for block in content if hasattr(block, "text"))
