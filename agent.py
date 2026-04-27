@@ -50,10 +50,10 @@ _agents: dict[str, Agent] = {}
 
 
 def _select_model(text: str) -> str:
-    """Haiku per query semplici, Sonnet per operazioni complesse."""
+    """gpt-4o-mini per query semplici, claude-3.5-sonnet per operazioni complesse."""
     if any(kw in text.lower() for kw in _SONNET_KEYWORDS):
-        return "anthropic/claude-sonnet-4-5"
-    return "anthropic/claude-haiku-3-5"
+        return "anthropic/claude-3.5-sonnet"
+    return "openai/gpt-4o-mini"
 
 
 def _get_agent(user_id: int, model_id: str) -> Agent:
@@ -67,7 +67,6 @@ def _get_agent(user_id: int, model_id: str) -> Agent:
             update_memory_on_run=True,
             tools=_ALL_TOOLS,
             instructions=SYSTEM_PROMPT,
-            show_tool_calls=False,
             markdown=True,
         )
     return _agents[key]
