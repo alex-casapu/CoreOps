@@ -74,7 +74,7 @@ def _build_observer(session_id: str) -> Agent:
 
 def _build_operator(session_id: str) -> Agent:
     return Agent(
-        model=OpenRouter(id="openai/gpt-4o"),
+        model=OpenRouter(id="anthropic/claude-sonnet-4-5"),
         db=db,
         session_id=session_id,
         add_history_to_context=False,  # gestiamo noi la sliding window
