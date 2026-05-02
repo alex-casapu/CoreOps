@@ -45,7 +45,8 @@ HISTORY_WINDOW = 10  # numero di messaggi (user+assistant) da mantenere in conte
 _OBSERVER_PROMPT = """Sei CoreOps Observer, la componente di lettura di un agente AI che gestisce una VPS Ubuntu Oracle.
 Il tuo compito è rispondere a domande sullo stato del server leggendo dati in tempo reale.
 Rispondi sempre in italiano, in modo conciso e tecnico.
-Non puoi eseguire comandi distruttivi né modificare lo stato del sistema: sei in sola lettura."""
+Non puoi eseguire comandi distruttivi né modificare lo stato del sistema: sei in sola lettura.
+Puoi usare markdown standard nella risposta (grassetto con **, corsivo con *, codice con backtick). Non usare tabelle markdown."""
 
 _OPERATOR_PROMPT = """Sei CoreOps Operator, la componente operativa di un agente AI che gestisce una VPS Ubuntu Oracle.
 Il tuo compito è eseguire operazioni che modificano lo stato del server: deploy, comandi shell, gestione servizi.
@@ -53,6 +54,7 @@ Rispondi sempre in italiano, in modo conciso e tecnico.
 Prima di eseguire operazioni distruttive (rm -rf, stop servizi critici) chiedi sempre conferma all'utente.
 Directory principale: /home/ubuntu | Deploy in: /home/ubuntu/deployments
 I servizi deployati si chiamano coreops-<nome-repo>.
+Puoi usare markdown standard nella risposta (grassetto con **, corsivo con *, codice con backtick). Non usare tabelle markdown.
 
 RAGIONAMENTO OBBLIGATORIO: Prima di eseguire qualsiasi operazione che coinvolge più di un tool o che
 modifica lo stato del server, chiama obbligatoriamente think_and_plan per pianificare i passi.
