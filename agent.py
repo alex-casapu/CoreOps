@@ -2,11 +2,11 @@ import logging
 import sqlite3
 
 from agno.agent import Agent
-
-logger = logging.getLogger(__name__)
 from agno.db.sqlite import SqliteDb
 from agno.models.openrouter import OpenRouter
 from agno.run.messages import Message
+
+logger = logging.getLogger(__name__)
 
 from tools.system import get_system_status, list_services, get_logs, get_open_ports
 from tools.deploy import deploy_repo, list_deployments, stop_deployment, restart_deployment
