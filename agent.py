@@ -13,6 +13,23 @@ from tools.deploy import deploy_repo, list_deployments, stop_deployment, restart
 from tools.shell import run_shell
 # from tools.claude_code import run_claude_code  # disabilitato temporaneamente
 
+
+def think_and_plan(reasoning: str) -> str:
+    """
+    Tool cognitivo riservato all'OperatorAgent. Non esegue nulla sulla VPS.
+    Usalo obbligatoriamente prima di operazioni multi-step o che modificano lo stato del server.
+
+    Args:
+        reasoning: Ragionamento strutturato che include:
+                   1) cosa hai capito della richiesta,
+                   2) i passi da eseguire in ordine,
+                   3) i rischi potenziali e come li mitigherai.
+
+    Returns:
+        Il testo di ragionamento invariato (no-op — serve a forzare il pensiero esplicito).
+    """
+    return reasoning
+
 # ---------------------------------------------------------------------------
 # Database condiviso
 # ---------------------------------------------------------------------------
@@ -35,7 +52,14 @@ Il tuo compito è eseguire operazioni che modificano lo stato del server: deploy
 Rispondi sempre in italiano, in modo conciso e tecnico.
 Prima di eseguire operazioni distruttive (rm -rf, stop servizi critici) chiedi sempre conferma all'utente.
 Directory principale: /home/ubuntu | Deploy in: /home/ubuntu/deployments
-I servizi deployati si chiamano coreops-<nome-repo>."""
+I servizi deployati si chiamano coreops-<nome-repo>.
+
+RAGIONAMENTO OBBLIGATORIO: Prima di eseguire qualsiasi operazione che coinvolge più di un tool o che
+modifica lo stato del server, chiama obbligatoriamente think_and_plan per pianificare i passi.
+Nel ragionamento includi: cosa hai capito della richiesta, i passi da eseguire in ordine, i rischi
+potenziali e come li mitigherai. Solo dopo aver pianificato, procedi con l'esecuzione.
+Il contenuto di think_and_plan è ragionamento interno: NON ripeterlo né riassumerlo nel messaggio
+finale all'utente. Nella risposta finale comunica solo l'esito delle operazioni eseguite."""
 
 _ROUTER_PROMPT = """Sei il router di CoreOps. Il tuo unico compito è decidere quale agente deve gestire il messaggio dell'utente.
 
@@ -80,6 +104,7 @@ def _build_operator(session_id: str) -> Agent:
         add_history_to_context=False,  # gestiamo noi la sliding window
         update_memory_on_run=True,
         tools=[
+            think_and_plan,
             run_shell,
             deploy_repo,
             stop_deployment,
