@@ -1,20 +1,127 @@
+import re
 import subprocess
 
+from state import current_user_id, pending_confirmations
+
+# ---------------------------------------------------------------------------
+# Normalizzazione
+# ---------------------------------------------------------------------------
+
+def _normalize(command: str) -> str:
+    """Lowercase, collassa spazi, rimuove sudo iniziale con eventuali flag."""
+    cmd = command.lower().strip()
+    cmd = re.sub(r"\s+", " ", cmd)
+    cmd = re.sub(r"^(sudo(\s+-\S+)*\s+)", "", cmd).strip()
+    return cmd
+
+
+# ---------------------------------------------------------------------------
+# Blacklist permanente
+# ---------------------------------------------------------------------------
+
+def _check_blocked(normalized: str, original: str) -> str | None:
+    """Restituisce un messaggio di errore se il comando è bloccato, None altrimenti."""
+
+    # iptables: qualsiasi modifica (-F/--flush, -D, -I, -R)
+    if re.search(r"\biptables\b", normalized) and re.search(
+        r"(\s|^)(-[a-z]*[fdir]+|--flush)\b", normalized
+    ):
+        return (
+            "[BLOCCATO] Modifica diretta di iptables non consentita: rischio perdita accesso SSH.\n"
+            "Alternativa sicura: usa 'ufw' (es. 'ufw allow 80/tcp', 'ufw status verbose')."
+        )
+
+    # rm -rf su path di sistema
+    if _is_dangerous_rm(normalized):
+        return (
+            "[BLOCCATO] rm -rf su path di sistema non consentito: operazione irreversibile.\n"
+            "Specifica un percorso al di fuori di /etc /usr /bin /boot /lib /sbin /dev /proc /sys."
+        )
+
+    # systemctl stop/disable ssh|sshd
+    if (
+        re.search(r"\bsystemctl\b", normalized)
+        and re.search(r"\b(stop|disable)\b", normalized)
+        and re.search(r"\b(ssh|sshd)\b", normalized)
+    ):
+        return (
+            "[BLOCCATO] Stop/disable del servizio SSH non consentito: renderebbe la VPS irraggiungibile.\n"
+            "Per riconfigurare SSH modifica /etc/ssh/sshd_config, poi usa 'systemctl restart ssh'."
+        )
+
+    # dd su block device di sistema
+    if re.search(r"\bdd\b", normalized) and re.search(
+        r"\bof=/dev/(sda\w*|sdb\w*|sdc\w*|nvme\w+|vda\w*|vdb\w*|xvda\w*)\b", normalized
+    ):
+        return (
+            "[BLOCCATO] dd su device di sistema non consentito: causerebbe perdita irreversibile di dati.\n"
+            "Specifica un file come destinazione, non un block device."
+        )
+
+    return None
+
+
+def _is_dangerous_rm(cmd: str) -> bool:
+    if not re.search(r"\brm\b", cmd):
+        return False
+    # -rf, -fr, -r -f, --recursive --force, ecc.
+    has_recursive = bool(re.search(r"(^|\s)-[a-z]*r\b|-r(\s|$)|--recursive", cmd))
+    has_force = bool(re.search(r"(^|\s)-[a-z]*f\b|-f(\s|$)|--force", cmd))
+    has_system_path = bool(re.search(
+        r"\s(/\s*$|/(etc|usr|bin|boot|lib|lib64|sbin|dev|proc|sys)(\s|/|$))", cmd
+    ))
+    return has_recursive and has_force and has_system_path
+
+
+# ---------------------------------------------------------------------------
+# Comandi che richiedono conferma esplicita
+# ---------------------------------------------------------------------------
+
+_CONFIRMATION_RE = re.compile(r"\b(shutdown|reboot|halt|poweroff)\b")
+
+
+def _check_confirmation_required(normalized: str) -> bool:
+    return bool(_CONFIRMATION_RE.search(normalized))
+
+
+# ---------------------------------------------------------------------------
+# Tool principale
+# ---------------------------------------------------------------------------
 
 def run_shell(command: str, working_dir: str = "/home/ubuntu", timeout: int = 60) -> str:
     """
     Esegue un comando bash sulla VPS e restituisce l'output completo.
-    Usa questo tool per qualsiasi operazione di sistema: leggere file, gestire processi,
-    controllare configurazioni, installare pacchetti, ecc.
+    Prima dell'esecuzione applica una blacklist di sicurezza.
+    Alcuni comandi (shutdown, reboot, halt, poweroff) richiedono conferma esplicita dell'utente.
 
     Args:
         command: Comando bash da eseguire (supporta pipe, &&, ecc.)
         working_dir: Directory di lavoro (default /home/ubuntu)
-        timeout: Timeout in secondi (default 60, usa valori più alti per operazioni lunghe)
+        timeout: Timeout in secondi (default 60)
 
     Returns:
-        Output del comando con exit code. Exit 0 = successo, altro = errore.
+        Output del comando con exit code, oppure messaggio di errore/conferma.
     """
+    normalized = _normalize(command)
+
+    # 1. Blacklist permanente
+    blocked = _check_blocked(normalized, command)
+    if blocked:
+        return blocked
+
+    # 2. Comandi che richiedono CONFERMO
+    if _check_confirmation_required(normalized):
+        user_id = current_user_id.get()
+        if user_id is not None:
+            pending_confirmations[user_id] = command
+        return (
+            f"[CONFERMA RICHIESTA] Il comando '{command}' può rendere la VPS temporaneamente "
+            "irraggiungibile.\n"
+            "Informa l'utente che deve rispondere con la parola esatta CONFERMO per procedere, "
+            "o qualsiasi altro messaggio per annullare."
+        )
+
+    # 3. Esecuzione normale
     try:
         result = subprocess.run(
             command,

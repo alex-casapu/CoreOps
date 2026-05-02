@@ -13,6 +13,7 @@ from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 
 from agent import process_message
+from state import current_user_id, pending_confirmations
 
 load_dotenv()
 
@@ -33,6 +34,19 @@ def _raw(command: str) -> str:
     return (result.stdout + result.stderr).strip()
 
 
+def _execute_confirmed(command: str) -> str:
+    """Esegue un comando precedentemente confermato, bypassando la blacklist."""
+    try:
+        result = subprocess.run(
+            command, shell=True, cwd="/home/ubuntu",
+            capture_output=True, text=True, timeout=30,
+        )
+        output = (result.stdout + result.stderr).strip()
+        return output or f"Comando eseguito (exit {result.returncode})."
+    except Exception as e:
+        return f"Errore durante l'esecuzione: {e}"
+
+
 async def _send_long(update: Update, text: str) -> None:
     """Spezza messaggi lunghi rispettando il limite Telegram di 4096 caratteri."""
     limit = 4000
@@ -50,12 +64,42 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user_id = update.effective_user.id
-    text = update.message.text
+    text = update.message.text.strip()
 
+    # --- Gestione conferma comandi pericolosi ---
+    if user_id in pending_confirmations:
+        pending_cmd = pending_confirmations[user_id]
+        if text.upper() == "CONFERMO":
+            logger.info("Conferma ricevuta da %s per: %s", user_id, pending_cmd)
+            del pending_confirmations[user_id]
+            await update.message.chat.send_action("typing")
+            result = _execute_confirmed(pending_cmd)
+            await update.message.reply_text(f"Eseguito: `{pending_cmd}`\n\n{result}")
+        else:
+            logger.info("Conferma annullata da %s", user_id)
+            del pending_confirmations[user_id]
+            await update.message.reply_text(
+                "Operazione annullata. Procedo con la tua nuova richiesta...\n"
+            )
+            # Fall through: processa il nuovo messaggio normalmente
+            await _process_and_reply(update, user_id, text)
+        return
+
+    # --- Flusso normale ---
+    await _process_and_reply(update, user_id, text)
+
+
+async def _process_and_reply(update: Update, user_id: int, text: str) -> None:
     logger.info("Messaggio da %s: %s", user_id, text)
-
     await update.message.chat.send_action("typing")
-    response = await process_message(user_id, text)
+
+    # Inietta lo user_id nel context var prima di chiamare l'agente
+    token = current_user_id.set(user_id)
+    try:
+        response = await process_message(user_id, text)
+    finally:
+        current_user_id.reset(token)
+
     await _send_long(update, response)
 
 
@@ -66,17 +110,14 @@ async def _monitor_vps(app: Application) -> None:
         try:
             alerts = []
 
-            # Disco
             disk_raw = _raw("df / | tail -1 | awk '{print $5}' | tr -d '%'")
             if disk_raw.isdigit() and int(disk_raw) > DISK_THRESHOLD:
                 alerts.append(f"Disco al {disk_raw}% (soglia {DISK_THRESHOLD}%)")
 
-            # RAM
             ram_raw = _raw("free | grep Mem | awk '{printf \"%.0f\", $3/$2*100}'")
             if ram_raw.isdigit() and int(ram_raw) > RAM_THRESHOLD:
                 alerts.append(f"RAM al {ram_raw}% (soglia {RAM_THRESHOLD}%)")
 
-            # Servizi falliti
             failed = _raw(
                 "systemctl list-units --type=service --state=failed "
                 "--no-pager --no-legend | awk '{print $1}'"
