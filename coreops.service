@@ -1,0 +1,16 @@
+[Unit]
+Description=CoreOps Telegram Bot
+After=network.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/CoreOps
+EnvironmentFile=/home/ubuntu/CoreOps/.env
+ExecStart=/home/ubuntu/CoreOps/.venv/bin/python bot.py
+Restart=always
+RestartSec=10
+StandardOutput=append:/home/ubuntu/coreops.log
+StandardError=append:/home/ubuntu/coreops.log
+
+[Install]
+WantedBy=multi-user.target

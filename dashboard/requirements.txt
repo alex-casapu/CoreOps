@@ -1,0 +1,9 @@
+fastapi==0.115.0
+uvicorn[standard]==0.30.0
+python-jose[cryptography]==3.3.0
+httpx==0.27.0
+python-dotenv==1.0.1
+aiosqlite==0.20.0
+sqlalchemy==2.0.49
+authlib==1.3.0
+itsdangerous==2.2.0

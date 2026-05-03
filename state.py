@@ -1,5 +1,5 @@
 """
-Stato condiviso tra bot.py e tools/shell.py.
+Stato condiviso tra bot.py, agent.py e tools/.
 Usa ContextVar per passare lo user_id corrente senza accoppiamento diretto.
 """
 import contextvars
@@ -12,3 +12,12 @@ current_user_id: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar(
 
 # user_id → comando in attesa di CONFERMO
 pending_confirmations: dict[int, str] = {}
+
+# Tool "reali" invocati durante l'ultima run (pulito da agent.py prima di ogni arun)
+tools_called_this_run: set[str] = set()
+
+# True se l'ultima run era dell'OperatorAgent e ha invocato almeno un tool reale
+last_run_operated: bool = False
+
+# Servizi systemd in stato failed catturati PRIMA dell'operazione (da bot.py)
+failed_services_before: set[str] = set()

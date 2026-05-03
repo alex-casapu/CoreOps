@@ -2,6 +2,9 @@ import json
 import os
 import subprocess
 
+import state
+from shared.events import broadcast
+
 DEPLOYMENTS_DIR = "/home/ubuntu/deployments"
 SERVICE_PREFIX = "coreops"
 
@@ -97,6 +100,8 @@ def deploy_repo(github_url: str, domain: str = None, port: int = None) -> str:
     Returns:
         Esito del deploy con URL di accesso.
     """
+    state.tools_called_this_run.add("deploy_repo")
+    broadcast("tool_call", {"tool": "deploy_repo", "input": github_url})
     name = _repo_name(github_url)
     repo_dir = f"{DEPLOYMENTS_DIR}/{name}"
     os.makedirs(DEPLOYMENTS_DIR, exist_ok=True)
@@ -166,12 +171,14 @@ def deploy_repo(github_url: str, domain: str = None, port: int = None) -> str:
     ip = _raw("curl -s ifconfig.me")
     url = f"http://{domain}" if domain else f"http://{ip}"
 
-    return (
+    result = (
         f"Deploy completato — repo {action}\n"
         f"Stack: {stack}\n"
         f"Porta interna: {used_port}\n"
         f"URL: {url}"
     )
+    broadcast("tool_result", {"tool": "deploy_repo", "exit_code": None, "output_preview": result[:200]})
+    return result
 
 
 def list_deployments() -> str:
@@ -201,8 +208,12 @@ def stop_deployment(name: str) -> str:
     Args:
         name: Nome dell'applicazione (nome della repo GitHub)
     """
+    state.tools_called_this_run.add("stop_deployment")
+    broadcast("tool_call", {"tool": "stop_deployment", "input": name})
     out = _raw(f"systemctl stop {SERVICE_PREFIX}-{name}")
-    return out or f"Servizio {name} fermato."
+    result = out or f"Servizio {name} fermato."
+    broadcast("tool_result", {"tool": "stop_deployment", "exit_code": None, "output_preview": result[:200]})
+    return result
 
 
 def restart_deployment(name: str) -> str:
@@ -212,5 +223,9 @@ def restart_deployment(name: str) -> str:
     Args:
         name: Nome dell'applicazione (nome della repo GitHub)
     """
+    state.tools_called_this_run.add("restart_deployment")
+    broadcast("tool_call", {"tool": "restart_deployment", "input": name})
     out = _raw(f"systemctl restart {SERVICE_PREFIX}-{name}")
-    return out or f"Servizio {name} riavviato."
+    result = out or f"Servizio {name} riavviato."
+    broadcast("tool_result", {"tool": "restart_deployment", "exit_code": None, "output_preview": result[:200]})
+    return result

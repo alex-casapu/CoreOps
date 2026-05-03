@@ -6,6 +6,9 @@ from agno.db.sqlite import SqliteDb
 from agno.models.openrouter import OpenRouter
 from agno.run.messages import Message
 
+import state
+from shared.events import broadcast
+
 logger = logging.getLogger(__name__)
 
 from tools.system import get_system_status, list_services, get_logs, get_open_ports
@@ -28,6 +31,7 @@ def think_and_plan(reasoning: str) -> str:
     Returns:
         Il testo di ragionamento invariato (no-op — serve a forzare il pensiero esplicito).
     """
+    broadcast("think_and_plan", {"reasoning": reasoning})
     return reasoning
 
 # ---------------------------------------------------------------------------
@@ -199,6 +203,9 @@ async def _route(text: str, history: list[Message]) -> str:
 # Entry point pubblico
 # ---------------------------------------------------------------------------
 
+_REAL_TOOLS = {"run_shell", "deploy_repo", "stop_deployment", "restart_deployment"}
+
+
 async def process_message(user_id: int, text: str) -> str:
     observer, operator = _get_agents(user_id)
     history = _get_history(str(user_id))
@@ -207,9 +214,17 @@ async def process_message(user_id: int, text: str) -> str:
     logger.info("Router → %s", decision)
     agent = operator if decision == "OPERATOR" else observer
 
+    broadcast("router_decision", {"agent": decision, "message_preview": text[:50]})
+
+    state.tools_called_this_run.clear()
     run = await agent.arun(text, additional_messages=history)
+    state.last_run_operated = bool(state.tools_called_this_run & _REAL_TOOLS)
 
     content = run.content
     if isinstance(content, list):
-        return " ".join(block.text for block in content if hasattr(block, "text"))
-    return str(content) if content else "Nessuna risposta."
+        response = " ".join(block.text for block in content if hasattr(block, "text"))
+    else:
+        response = str(content) if content else "Nessuna risposta."
+
+    broadcast("agent_response", {"agent": decision, "response_preview": response[:100]})
+    return response

@@ -14,6 +14,8 @@ from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 
 from agent import process_message
+import state
+from shared.events import broadcast
 from state import current_user_id, pending_confirmations
 
 load_dotenv()
@@ -130,6 +132,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user_id = update.effective_user.id
     text = update.message.text.strip()
+    app = context.application
 
     # --- Gestione conferma comandi pericolosi ---
     if user_id in pending_confirmations:
@@ -145,16 +148,58 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             logger.info("Conferma annullata da %s", user_id)
             del pending_confirmations[user_id]
             await update.message.reply_text("Operazione annullata. Procedo con la tua nuova richiesta...")
-            await _process_and_reply(update, user_id, text)
+            await _process_and_reply(update, user_id, text, app)
         return
 
     # --- Flusso normale ---
-    await _process_and_reply(update, user_id, text)
+    await _process_and_reply(update, user_id, text, app)
 
 
-async def _process_and_reply(update: Update, user_id: int, text: str) -> None:
+async def _post_operation_check(chat_id: int, app: Application) -> None:
+    """
+    Gira in background dopo un'operazione dell'OperatorAgent.
+    Verifica nginx, porta 22 e nuovi servizi failed. Invia alert se qualcosa va storto.
+    """
+    broadcast("health_check", {"status": "started", "detail": ""})
+    await asyncio.sleep(3)
+    alerts = []
+
+    nginx_status = _raw("systemctl is-active nginx")
+    if nginx_status != "active":
+        alerts.append(f"nginx non attivo (stato: {nginx_status})")
+
+    port22 = _raw("ss -tlnp | grep ':22 '")
+    if not port22:
+        alerts.append("porta 22 (SSH) non in ascolto — accesso remoto a rischio")
+
+    failed_now_raw = _raw(
+        "systemctl list-units --type=service --state=failed "
+        "--no-pager --no-legend | awk '{print $1}'"
+    )
+    failed_now = set(failed_now_raw.splitlines()) if failed_now_raw else set()
+    new_failures = failed_now - state.failed_services_before
+    if new_failures:
+        alerts.append("Nuovi servizi in crash:\n" + "\n".join(f"  • {s}" for s in sorted(new_failures)))
+
+    if alerts:
+        detail = " | ".join(a.split("\n")[0] for a in alerts)
+        broadcast("health_check", {"status": "alert", "detail": detail})
+        msg = "⚠️ Post-operazione — anomalie rilevate:\n\n" + "\n\n".join(f"• {a}" for a in alerts)
+        await app.bot.send_message(chat_id=chat_id, text=msg)
+    else:
+        broadcast("health_check", {"status": "ok", "detail": ""})
+
+
+async def _process_and_reply(update: Update, user_id: int, text: str, app: Application = None) -> None:
     logger.info("Messaggio da %s: %s", user_id, text)
     await update.message.chat.send_action("typing")
+
+    # Snapshot servizi failed prima dell'operazione
+    failed_raw = _raw(
+        "systemctl list-units --type=service --state=failed "
+        "--no-pager --no-legend | awk '{print $1}'"
+    )
+    state.failed_services_before = set(failed_raw.splitlines()) if failed_raw else set()
 
     token = current_user_id.set(user_id)
     try:
@@ -163,6 +208,9 @@ async def _process_and_reply(update: Update, user_id: int, text: str) -> None:
         current_user_id.reset(token)
 
     await _send_long(update, response)
+
+    if state.last_run_operated and app is not None:
+        asyncio.create_task(_post_operation_check(update.effective_chat.id, app))
 
 
 # ---------------------------------------------------------------------------

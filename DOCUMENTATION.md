@@ -49,11 +49,27 @@ Messaggio Telegram
 CoreOps/
 ├── bot.py                  Entry point — Telegram polling + monitoring proattivo
 ├── agent.py                Router LLM, dual agent, sliding window, tool registry
+├── coreops.service         Unit systemd per avvio automatico del bot
 ├── tools/
 │   ├── shell.py            Tool: esecuzione comandi bash
 │   ├── system.py           Tool: stato VPS (CPU, RAM, disco, servizi, log, porte)
 │   ├── deploy.py           Tool: auto-deploy da GitHub (Python/Node/Docker/static)
 │   └── claude_code.py      Tool: Claude Code CLI (DISABILITATO — da riattivare)
+├── dashboard/              Backend FastAPI — dashboard web
+│   ├── main.py             Entry point FastAPI (CORS, JWT middleware, router mount)
+│   ├── auth/
+│   │   ├── google.py       Google OAuth2 flow (login + callback)
+│   │   └── jwt.py          Generazione e validazione JWT (python-jose, 7gg)
+│   ├── routers/
+│   │   ├── metrics.py      GET /api/metrics — CPU, RAM, disco, uptime
+│   │   ├── processes.py    GET /api/processes — top processi per CPU
+│   │   ├── deployments.py  CRUD /api/deployments — start/stop/restart/logs
+│   │   └── agents.py       GET /api/agents/status|history — stato bot e conversazioni
+│   ├── models/
+│   │   └── db.py           SQLite: users, invites, sessions (aiosqlite)
+│   ├── ws/
+│   │   └── feed.py         WebSocket /ws/feed — broadcast eventi real-time
+│   └── requirements.txt    Dipendenze dashboard (fastapi, uvicorn, python-jose, …)
 ├── requirements.txt        Dipendenze Python con versioni pinned
 ├── .env                    Secrets (non in git)
 ├── .env.example            Template secrets
@@ -80,6 +96,10 @@ CoreOps/
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | Token del bot da @BotFather |
 | `OPENROUTER_API_KEY` | Chiave API OpenRouter per accedere ai modelli AI |
+| `GOOGLE_CLIENT_ID` | Client ID OAuth2 da Google Cloud Console |
+| `GOOGLE_CLIENT_SECRET` | Client Secret OAuth2 da Google Cloud Console |
+| `JWT_SECRET` | Stringa casuale (min 32 char) per firmare i JWT della dashboard |
+| `DASHBOARD_URL` | URL pubblico della dashboard (es. `https://coreops.casapu.net`) |
 
 ---
 
@@ -237,11 +257,27 @@ RAM_THRESHOLD    = 90   # %
 
 ## Gestione del bot sulla VPS
 
-### Avvio in background
+### Installazione come servizio systemd (primo setup)
 
 ```bash
-cd /home/ubuntu/CoreOps
-nohup .venv/bin/python bot.py > /home/ubuntu/coreops.log 2>&1 &
+# Copia il file di servizio
+sudo cp /home/ubuntu/CoreOps/coreops.service /etc/systemd/system/
+
+# Ricarica systemd e abilita il servizio all'avvio
+sudo systemctl daemon-reload
+sudo systemctl enable coreops
+
+# Avvia il servizio
+sudo systemctl start coreops
+```
+
+### Comandi di gestione
+
+```bash
+sudo systemctl status coreops     # stato corrente
+sudo systemctl stop coreops       # ferma il bot
+sudo systemctl restart coreops    # riavvia il bot
+sudo systemctl disable coreops    # disabilita l'avvio automatico
 ```
 
 ### Log in tempo reale
@@ -250,11 +286,10 @@ nohup .venv/bin/python bot.py > /home/ubuntu/coreops.log 2>&1 &
 tail -f /home/ubuntu/coreops.log
 ```
 
-### Stop
+In alternativa tramite journald:
 
 ```bash
-pgrep -f 'bot.py'      # trova PID
-kill <PID>
+journalctl -u coreops -f
 ```
 
 ### Aggiornamento codice (da Mac)
@@ -265,9 +300,9 @@ rsync -av --exclude='.venv' --exclude='__pycache__' --exclude='agno.db' --exclud
   -e "ssh -i ~/Downloads/ssh-key-2026-04-25.key" \
   /percorso/locale/CoreOps/ ubuntu@92.4.221.220:/home/ubuntu/CoreOps/
 
-# 2. Riavvia il bot
+# 2. Riavvia il bot tramite systemd
 ssh -i ~/Downloads/ssh-key-2026-04-25.key ubuntu@92.4.221.220 \
-  "kill \$(pgrep -f 'bot.py'); sleep 1; cd /home/ubuntu/CoreOps && nohup .venv/bin/python bot.py > /home/ubuntu/coreops.log 2>&1 &"
+  "sudo systemctl restart coreops"
 ```
 
 ### Installazione dipendenze (primo setup o dopo aggiornamento requirements)
@@ -288,6 +323,145 @@ agno==2.6.4                 # framework agenti AI
 openai==2.33.0              # client HTTP usato da agno per OpenRouter
 sqlalchemy==2.0.49          # backend SQLite per la memoria di agno
 httpx==0.28.1               # client HTTP asincrono
+```
+
+---
+
+## Dashboard web
+
+Backend FastAPI in `dashboard/`. Avviarlo con uvicorn dalla directory dashboard:
+
+```bash
+cd /home/ubuntu/CoreOps/dashboard
+bash setup.sh   # installa dipendenze nel venv condiviso
+cd /home/ubuntu/CoreOps
+.venv/bin/uvicorn dashboard.main:app --host 127.0.0.1 --port 8000
+```
+
+### Nginx — setup (primo deploy)
+
+```bash
+# Copia la configurazione nginx
+sudo cp /home/ubuntu/CoreOps/dashboard/nginx.conf /etc/nginx/sites-available/coreops-dashboard
+
+# Abilita il sito
+sudo ln -s /etc/nginx/sites-available/coreops-dashboard /etc/nginx/sites-enabled/coreops-dashboard
+
+# Verifica e ricarica
+sudo nginx -t && sudo nginx -s reload
+```
+
+Dopo ogni aggiornamento della configurazione:
+
+```bash
+sudo nginx -t && sudo nginx -s reload
+```
+
+### Frontend — build e deploy
+
+```bash
+cd /home/ubuntu/CoreOps/dashboard/frontend
+npm install
+npm run build   # genera build/ servito da nginx
+```
+
+### Autenticazione
+
+- `GET /auth/login` → redirect a Google OAuth2
+- `GET /auth/callback?code=...` → scambio token + creazione sessione → redirect a `DASHBOARD_URL?token=<jwt>`
+- Il JWT va incluso nell'header `Authorization: Bearer <token>` su ogni richiesta API
+- WebSocket: `wss://coreops.casapu.net/ws/feed?token=<jwt>`
+
+### Primo accesso
+
+Il primo utente che completa il login con Google diventa automaticamente **superadmin**.
+Gli utenti successivi devono avere un invite attivo (inserito nel db `invites`) per la loro email.
+
+### Endpoint API
+
+| Metodo | Path | Descrizione |
+|---|---|---|
+| GET | `/health` | Health check (pubblico) |
+| GET | `/api/metrics` | CPU, RAM, disco, uptime |
+| GET | `/api/processes` | Top 20 processi per CPU |
+| GET | `/api/deployments` | Lista app deployate con stato |
+| POST | `/api/deployments/{name}/start` | Avvia app |
+| POST | `/api/deployments/{name}/stop` | Ferma app |
+| POST | `/api/deployments/{name}/restart` | Riavvia app |
+| GET | `/api/deployments/{name}/logs` | Log journald dell'app |
+| GET | `/api/agents/status` | Stato del processo bot.py |
+| GET | `/api/agents/history` | Ultimi N messaggi da agno.db |
+| WS | `/ws/feed` | Feed eventi real-time (auth via query param `token`) |
+
+### Google OAuth — setup
+
+1. Vai su [Google Cloud Console](https://console.cloud.google.com/) → Credenziali → Crea credenziali OAuth 2.0
+2. Authorized redirect URIs: `https://coreops.casapu.net/auth/callback`
+3. Copia Client ID e Client Secret nel `.env`
+
+---
+
+## Deploy
+
+### Primo setup sulla VPS
+
+```bash
+# Clona il repo
+cd /home/ubuntu
+git clone https://github.com/alex-casapu/CoreOps.git
+cd CoreOps
+
+# Crea il virtualenv e installa le dipendenze
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -r dashboard/requirements.txt
+
+# Crea il file .env con i secrets (vedi sezione Variabili d'ambiente)
+cp .env.example .env
+nano .env
+
+# Installa il servizio systemd del bot
+sudo cp coreops.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable coreops
+sudo systemctl start coreops
+
+# Installa nginx per la dashboard
+sudo cp dashboard/nginx.conf /etc/nginx/sites-available/coreops-dashboard
+sudo ln -s /etc/nginx/sites-available/coreops-dashboard /etc/nginx/sites-enabled/coreops-dashboard
+sudo nginx -t && sudo nginx -s reload
+```
+
+### Aggiornamenti successivi — deploy.sh
+
+Per ogni aggiornamento, basta eseguire lo script dalla directory del progetto:
+
+```bash
+cd /home/ubuntu/CoreOps
+bash deploy.sh
+```
+
+Lo script esegue in sequenza:
+1. `git pull` — scarica le ultime modifiche
+2. `pip install` — solo se `requirements.txt` o `dashboard/requirements.txt` sono cambiati (hash SHA-256)
+3. `npm run build` — compila il frontend SvelteKit
+4. Copia i file statici in `/var/www/coreops/` e aggiorna i permessi
+5. `systemctl restart coreops coreops-dashboard` — riavvia i servizi
+6. Stampa il riepilogo dello stato di tutti i servizi
+
+### Flusso di lavoro consigliato (da Mac)
+
+```bash
+# 1. Apporta le modifiche in locale
+
+# 2. Committa e pusha su GitHub
+git add -p                        # aggiungi interattivamente solo le modifiche volute
+git commit -m "feat: descrizione"
+git push origin main
+
+# 3. Deploya sulla VPS
+ssh -i ~/Downloads/ssh-key-2026-04-25.key ubuntu@92.4.221.220 \
+  "cd /home/ubuntu/CoreOps && bash deploy.sh"
 ```
 
 ---

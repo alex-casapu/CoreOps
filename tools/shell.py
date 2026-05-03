@@ -1,6 +1,8 @@
 import re
 import subprocess
 
+import state
+from shared.events import broadcast
 from state import current_user_id, pending_confirmations
 
 # ---------------------------------------------------------------------------
@@ -122,6 +124,8 @@ def run_shell(command: str, working_dir: str = "/home/ubuntu", timeout: int = 60
         )
 
     # 3. Esecuzione normale
+    state.tools_called_this_run.add("run_shell")
+    broadcast("tool_call", {"tool": "run_shell", "input": command})
     try:
         result = subprocess.run(
             command,
@@ -132,9 +136,16 @@ def run_shell(command: str, working_dir: str = "/home/ubuntu", timeout: int = 60
             timeout=timeout,
         )
         output = (result.stdout + result.stderr).strip()
+        broadcast("tool_result", {
+            "tool": "run_shell",
+            "exit_code": result.returncode,
+            "output_preview": output[:200],
+        })
         prefix = f"[exit {result.returncode}]"
         return f"{prefix}\n{output}" if output else f"{prefix} (nessun output)"
     except subprocess.TimeoutExpired:
+        broadcast("tool_result", {"tool": "run_shell", "exit_code": -1, "output_preview": f"TIMEOUT dopo {timeout}s"})
         return f"[TIMEOUT] Comando interrotto dopo {timeout}s"
     except Exception as e:
+        broadcast("tool_result", {"tool": "run_shell", "exit_code": -1, "output_preview": str(e)})
         return f"[ERRORE] {e}"
