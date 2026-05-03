@@ -383,13 +383,15 @@ Gli utenti successivi devono avere un invite attivo (inserito nel db `invites`) 
 |---|---|---|
 | GET | `/health` | Health check (pubblico) |
 | GET | `/api/metrics` | CPU, RAM, disco, uptime |
-| GET | `/api/processes` | Top 20 processi per CPU |
-| GET | `/api/deployments` | Lista app deployate con stato |
-| POST | `/api/deployments/{name}/start` | Avvia app |
+| GET | `/api/processes` | Top 20 processi per CPU% |
+| DELETE | `/api/processes/{pid}` | Termina processo con SIGTERM |
+| GET | `/api/deployments` | Lista app deployate (stato, porta, URL) |
+| POST | `/api/deployments` | Deploy nuova app da GitHub URL |
 | POST | `/api/deployments/{name}/stop` | Ferma app |
 | POST | `/api/deployments/{name}/restart` | Riavvia app |
-| GET | `/api/deployments/{name}/logs` | Log journald dell'app |
-| GET | `/api/agents/status` | Stato del processo bot.py |
+| GET | `/api/deployments/{name}/logs` | Log journald dell'app (ultimi 100 righe) |
+| DELETE | `/api/deployments/{name}` | Elimina app (servizio + nginx + directory) |
+| GET | `/api/agents/status` | Stato del processo bot |
 | GET | `/api/agents/history` | Ultimi N messaggi da agno.db |
 | WS | `/ws/feed` | Feed eventi real-time (auth via query param `token`) |
 
@@ -420,6 +422,14 @@ python3 -m venv .venv
 cp .env.example .env
 nano .env
 
+# ── Regola sudoers (OBBLIGATORIA — eseguire una sola volta) ──────────────────
+# Il processo uvicorn gira come utente ubuntu senza TTY.
+# Senza questa regola, le chiamate sudo da subprocess falliscono silenziosamente
+# perché non c'è un terminale per inserire la password.
+printf 'ubuntu ALL=(ALL) NOPASSWD: /usr/bin/systemctl, /usr/sbin/nginx, /bin/cp, /bin/rm, /bin/ln, /usr/bin/tee\n' \
+    | sudo tee /etc/sudoers.d/coreops-deploy > /dev/null
+sudo chmod 0440 /etc/sudoers.d/coreops-deploy
+
 # Installa il servizio systemd del bot
 sudo cp coreops.service /etc/systemd/system/
 sudo systemctl daemon-reload
@@ -431,6 +441,8 @@ sudo cp dashboard/nginx.conf /etc/nginx/sites-available/coreops-dashboard
 sudo ln -s /etc/nginx/sites-available/coreops-dashboard /etc/nginx/sites-enabled/coreops-dashboard
 sudo nginx -t && sudo nginx -s reload
 ```
+
+> **Nota sudoers:** `deploy.sh` verifica automaticamente la presenza del file `/etc/sudoers.d/coreops-deploy` e lo crea se mancante. Non è necessario eseguirlo a mano se si usa `bash deploy.sh` per il primo setup.
 
 ### Aggiornamenti successivi — deploy.sh
 

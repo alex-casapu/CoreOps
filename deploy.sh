@@ -21,6 +21,18 @@ cd "$REPO_DIR" || error "Directory $REPO_DIR non trovata. Esegui lo script dalla
 [ -d "$VENV" ] || error "Virtualenv non trovato in $VENV. Esegui prima: python3 -m venv .venv"
 command -v npm &>/dev/null || error "npm non trovato. Installa Node.js >= 18."
 
+# ── Setup sudoers (one-time) ──────────────────────────────────────────────────
+# Il processo uvicorn gira come ubuntu senza TTY: senza NOPASSWD le chiamate
+# sudo da subprocess fallirebbero silenziosamente.
+SUDOERS_FILE="/etc/sudoers.d/coreops-deploy"
+if [ ! -f "$SUDOERS_FILE" ]; then
+    step "Setup · Regola sudoers (one-time)"
+    printf 'ubuntu ALL=(ALL) NOPASSWD: /usr/bin/systemctl, /usr/sbin/nginx, /bin/cp, /bin/rm, /bin/ln, /usr/bin/tee\n' \
+        | sudo tee "$SUDOERS_FILE" > /dev/null
+    sudo chmod 0440 "$SUDOERS_FILE"
+    log "Regola sudoers installata in $SUDOERS_FILE"
+fi
+
 # ── 1. Git pull ───────────────────────────────────────────────────────────────
 step "1/5 · Aggiornamento codice"
 BEFORE=$(git rev-parse --short HEAD)
