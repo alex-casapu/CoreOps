@@ -1,5 +1,19 @@
-.env
-.venv/
+# Python
 __pycache__/
-agno.db
 *.pyc
+.venv/
+*.db
+
+# SvelteKit
+dashboard/frontend/.svelte-kit/
+dashboard/frontend/node_modules/
+dashboard/frontend/build/
+
+# Environment
+.env
+
+# Logs
+*.log
+
+# OS
+.DS_Store
