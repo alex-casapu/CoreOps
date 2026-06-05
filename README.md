@@ -2,7 +2,7 @@
 
 **AI agent infrastructure for VPS management.**  
 Talk to your server in natural language — via Telegram or a web dashboard.  
-Built by [Alex Casapu](https://github.com/alex-casapu) · A [TBD Technologies](https://github.com/tbd-technologies) project.
+Built by [Alex Casapu](https://github.com/alex-casapu) · A TBD Technologies project.
 
 ---
 
