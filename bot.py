@@ -26,7 +26,9 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-OWNER_ID = 972282629
+OWNER_ID = int(os.environ.get("TELEGRAM_OWNER_ID", "0") or "0")
+if not OWNER_ID:
+    raise RuntimeError("TELEGRAM_OWNER_ID non impostato nel .env")
 MONITOR_INTERVAL = 600  # secondi tra ogni check (10 minuti)
 DISK_THRESHOLD = 85     # % disco oltre cui avvisare
 RAM_THRESHOLD = 90      # % RAM oltre cui avvisare

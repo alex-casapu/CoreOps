@@ -57,11 +57,20 @@ RestartSec=5
 WantedBy=multi-user.target
 """
     path = f"/etc/systemd/system/{SERVICE_PREFIX}-{name}.service"
-    with open(path, "w") as f:
-        f.write(content)
-    _raw("systemctl daemon-reload")
-    _raw(f"systemctl enable {SERVICE_PREFIX}-{name}")
-    _raw(f"systemctl restart {SERVICE_PREFIX}-{name}")
+    # Write via sudo tee — direct open() fails because ubuntu has no write access to /etc/systemd/system/.
+    # Requires sudoers entry: ubuntu ALL=(ALL) NOPASSWD: /usr/bin/tee
+    result = subprocess.run(
+        f"sudo tee {path}",
+        input=content,
+        shell=True,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"Scrittura unit file fallita: {result.stderr.strip()}")
+    _raw("sudo systemctl daemon-reload")
+    _raw(f"sudo systemctl enable {SERVICE_PREFIX}-{name}")
+    _raw(f"sudo systemctl restart {SERVICE_PREFIX}-{name}")
 
 
 def _write_nginx_config(name: str, port: int, domain: str = None) -> str:
@@ -79,11 +88,11 @@ def _write_nginx_config(name: str, port: int, domain: str = None) -> str:
 }}"""
     available = f"/etc/nginx/sites-available/{SERVICE_PREFIX}-{name}"
     enabled = f"/etc/nginx/sites-enabled/{SERVICE_PREFIX}-{name}"
-    with open(available, "w") as f:
-        f.write(config)
+    # Write via sudo tee — same reason as systemd unit files.
+    subprocess.run(f"sudo tee {available}", input=config, shell=True, capture_output=True, text=True)
     if not os.path.exists(enabled):
-        os.symlink(available, enabled)
-    return _raw("nginx -t && systemctl reload nginx")
+        _raw(f"sudo ln -s {available} {enabled}")
+    return _raw("sudo nginx -t && sudo systemctl reload nginx")
 
 
 def deploy_repo(github_url: str, domain: str = None, port: int = None) -> str:

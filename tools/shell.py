@@ -1,9 +1,13 @@
 import re
 import subprocess
+from datetime import datetime, timezone
 
 import state
 from shared.events import broadcast
 from state import current_user_id, pending_confirmations
+
+# Pattern che indicano un processo in background (sopravvive al timeout del tool)
+_BG_PATTERN = re.compile(r"(^|\s)(nohup|disown)\b|&\s*$|\|\s*screen\b|\|\s*tmux\b")
 
 # ---------------------------------------------------------------------------
 # Normalizzazione
@@ -126,6 +130,13 @@ def run_shell(command: str, working_dir: str = "/home/ubuntu", timeout: int = 60
     # 3. Esecuzione normale
     state.tools_called_this_run.add("run_shell")
     broadcast("tool_call", {"tool": "run_shell", "input": command})
+
+    # Track background processes so the agent can report them accurately
+    if _BG_PATTERN.search(normalized):
+        state.background_processes.append({
+            "command": command,
+            "started_at": datetime.now(timezone.utc).isoformat(),
+        })
     try:
         result = subprocess.run(
             command,
@@ -149,3 +160,14 @@ def run_shell(command: str, working_dir: str = "/home/ubuntu", timeout: int = 60
     except Exception as e:
         broadcast("tool_result", {"tool": "run_shell", "exit_code": -1, "output_preview": str(e)})
         return f"[ERRORE] {e}"
+
+
+def list_background_processes() -> str:
+    """
+    Lista i processi in background avviati dall'agente in questa sessione di processo.
+    Utile per tenere traccia di nohup/& che continuano a girare dopo il timeout del tool.
+    """
+    if not state.background_processes:
+        return "Nessun processo in background avviato in questa sessione."
+    lines = [f"• {p['started_at'][:19]}  {p['command']}" for p in state.background_processes]
+    return "Processi in background tracciati:\n" + "\n".join(lines)

@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -57,9 +58,14 @@ class JWTMiddleware(BaseHTTPMiddleware):
 
 # Order matters: CORS outermost (added last), JWT inner (added first)
 app.add_middleware(JWTMiddleware)
+_cors_origins = [
+    o.strip()
+    for o in os.getenv("CORS_ORIGINS", os.getenv("DASHBOARD_URL", "")).split(",")
+    if o.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["https://coreops.casapu.net"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

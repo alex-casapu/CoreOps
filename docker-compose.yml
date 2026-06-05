@@ -1,0 +1,15 @@
+services:
+  coreops:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    # Mount DB files so data persists across container restarts
+    volumes:
+      - ./coreops.db:/app/coreops.db
+      - ./dashboard/dashboard.db:/app/dashboard/dashboard.db
+    ports:
+      - "127.0.0.1:8000:8000"
+    # NOTE: CoreOps runs shell commands on the host VPS.
+    # In production, run directly with systemd (see DOCUMENTATION.md) rather than
+    # inside Docker, so the agent has real access to the host filesystem and services.
+    # Docker is useful for local development of the dashboard only.
