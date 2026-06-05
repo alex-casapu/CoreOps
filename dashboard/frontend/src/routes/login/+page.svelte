@@ -1,7 +1,6 @@
 <script lang="ts">
-	const AUTH_URL = import.meta.env.PROD
-		? 'https://coreops.casapu.net/auth/login'
-		: '/auth/login';
+	// Always relative — works on any domain behind nginx.
+	const AUTH_URL = '/auth/login';
 </script>
 
 <svelte:head>

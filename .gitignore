@@ -1,19 +1,29 @@
-# Python
+# ── Python ────────────────────────────────────────────────────────────────────
 __pycache__/
 *.pyc
+*.pyo
+*.pyd
 .venv/
-*.db
 
-# SvelteKit
+# ── Databases (may contain user data) ─────────────────────────────────────────
+*.db
+*.sqlite
+*.sqlite3
+
+# ── Environment & secrets ─────────────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+
+# ── SvelteKit ─────────────────────────────────────────────────────────────────
 dashboard/frontend/.svelte-kit/
 dashboard/frontend/node_modules/
 dashboard/frontend/build/
 
-# Environment
-.env
-
-# Logs
+# ── Logs ──────────────────────────────────────────────────────────────────────
 *.log
+logs/
 
-# OS
+# ── OS ────────────────────────────────────────────────────────────────────────
 .DS_Store
+Thumbs.db

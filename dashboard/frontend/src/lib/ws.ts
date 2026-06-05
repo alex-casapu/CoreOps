@@ -33,7 +33,11 @@ export function connectFeed(jwtToken: string): void {
 	}
 	clearTimers();
 
-	const base = import.meta.env.PROD ? 'wss://coreops.casapu.net' : 'ws://localhost:8000';
+	// Derive WebSocket URL from current page origin — works on any domain.
+	const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+	const base  = import.meta.env.DEV
+		? 'ws://localhost:8000'
+		: `${proto}//${window.location.host}`;
 	socket = new WebSocket(`${base}/ws/feed?token=${jwtToken}`);
 
 	socket.onopen = () => {

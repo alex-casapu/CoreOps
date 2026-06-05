@@ -210,7 +210,7 @@
 			<input
 				bind:value={deployDomain}
 				type="text"
-				placeholder="dominio (es. myapp.casapu.net) — opzionale"
+				placeholder="dominio (es. myapp.yourdomain.com) — opzionale"
 				class="flex-1 bg-co-bg border border-co-border rounded-md px-3 py-1.5 text-xs
 				       text-white placeholder-co-muted/50 focus:outline-none focus:border-co-accent/60
 				       focus:ring-1 focus:ring-co-accent/30 transition-colors"

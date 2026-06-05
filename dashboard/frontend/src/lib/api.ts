@@ -3,7 +3,9 @@ import { browser } from '$app/environment';
 import { goto } from '$app/navigation';
 import { token, userStore } from '$lib/stores/user';
 
-const BASE = import.meta.env.PROD ? 'https://coreops.casapu.net' : '';
+// Always use relative URLs — nginx proxies /api/ and /auth/ to the backend.
+// Works in dev (Vite proxy), production (nginx), and any custom domain.
+const BASE = '';
 
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
 	// Legge il token dallo store; se lo store non è ancora popolato (race con onMount)
