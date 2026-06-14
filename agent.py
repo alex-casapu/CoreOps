@@ -36,7 +36,7 @@ _client = AsyncOpenAI(
 
 # ── Model ladder ───────────────────────────────────────────────────────────────
 # All overridable via .env — swap any model without touching code.
-MODEL_OBSERVER       = os.getenv("MODEL_OBSERVER",       "mistral/mistral-small")
+MODEL_OBSERVER       = os.getenv("MODEL_OBSERVER",       "mistralai/mistral-small-3.2-24b-instruct")
 MODEL_OPERATOR       = os.getenv("MODEL_OPERATOR",       "qwen/qwen-2.5-72b-instruct")
 MODEL_OPERATOR_HEAVY = os.getenv("MODEL_OPERATOR_HEAVY", "anthropic/claude-haiku-4-5")
 
