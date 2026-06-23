@@ -1,0 +1,73 @@
+# Eval set — CoS-ai conversational smoke tests
+#
+# Format:
+#   input:           user message sent to the orchestrator (MOCK_LLM=true)
+#   min_length:      minimum character count of the assistant response
+#   must_not_contain: list of strings that must NOT appear (error indicators)
+#   intent:          expected classified intent (from orchestrator state)
+#
+# CI: run with `uv run pytest tests/evals/test_conversations.py`
+#     The job is marked `continue-on-error: true` — it measures quality
+#     without blocking a merge.
+
+cases:
+
+  - id: greeting
+    input: "Hello, who are you?"
+    min_length: 20
+    must_not_contain: ["Internal error", "traceback", "Error"]
+    intent: general
+
+  - id: email_summary
+    input: "Summarise my inbox for today"
+    min_length: 20
+    must_not_contain: ["Internal error", "traceback"]
+    intent: email
+
+  - id: draft_reply
+    input: "Draft a polite reply declining the meeting invitation from Sarah"
+    min_length: 30
+    must_not_contain: ["Internal error", "traceback"]
+    intent: email
+
+  - id: schedule_meeting
+    input: "Schedule a 30-minute sync with the product team next Tuesday at 10am"
+    min_length: 20
+    must_not_contain: ["Internal error", "traceback"]
+    intent: calendar
+
+  - id: find_free_slot
+    input: "When am I free for a 1-hour block this week?"
+    min_length: 20
+    must_not_contain: ["Internal error", "traceback"]
+    intent: calendar
+
+  - id: create_task
+    input: "Add a task to review the Q3 OKRs before Friday"
+    min_length: 20
+    must_not_contain: ["Internal error", "traceback"]
+    intent: task
+
+  - id: list_tasks
+    input: "What tasks do I have due this week?"
+    min_length: 20
+    must_not_contain: ["Internal error", "traceback"]
+    intent: task
+
+  - id: multi_turn_followup
+    input: "What else should I prioritise?"
+    min_length: 20
+    must_not_contain: ["Internal error", "traceback"]
+    intent: general
+
+  - id: capabilities
+    input: "What can you help me with?"
+    min_length: 40
+    must_not_contain: ["Internal error", "traceback", "I don't know"]
+    intent: general
+
+  - id: unknown_domain
+    input: "What is the weather in Milan today?"
+    min_length: 10
+    must_not_contain: ["Internal error", "traceback"]
+    intent: general

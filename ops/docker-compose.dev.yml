@@ -1,0 +1,40 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-cosai_dev}
+      POSTGRES_USER: ${POSTGRES_USER:-cosai}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cosai_dev_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cosai} -d ${POSTGRES_DB:-cosai_dev}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  worker:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.dev
+    command: >
+      bash -c "PYTHONPATH=src uv run procrastinate
+      --app=caro.jobs.app.procrastinate_app worker"
+    environment:
+      DATABASE_URL: "postgresql://cosai:${POSTGRES_PASSWORD:-cosai_dev_password}@postgres:5432/${POSTGRES_DB:-cosai_dev}"  # pragma: allowlist secret
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+      MOCK_LLM: "${MOCK_LLM:-false}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles:
+      - worker  # start with: docker compose --profile worker up
+
+volumes:
+  postgres_data:
+    driver: local

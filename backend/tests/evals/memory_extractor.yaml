@@ -1,0 +1,185 @@
+# Eval set — Memory Extractor
+#
+# Each case has:
+#   conversation:  list of {role, content} messages
+#   expected:      expected extracted data (partial match — extras are OK)
+#     user_profile:  list of {key, value} pairs that must appear
+#     entities:      list of {name, type} that must appear
+#     episode_not_empty: bool — episode_summary must be non-empty
+#
+# Evaluation: precision-focused. Missing is acceptable; wrong is a failure.
+# CI: continue-on-error: true
+
+cases:
+
+  - id: user_name
+    conversation:
+      - role: user
+        content: "Mi chiamo Alessandro e lavoro come CTO"
+    expected:
+      user_profile:
+        - key: name
+          value: Alessandro
+        - key: role
+          value: CTO
+      episode_not_empty: true
+
+  - id: company_mention
+    conversation:
+      - role: user
+        content: "Sono il fondatore di Acme Corp, una startup fintech"
+    expected:
+      user_profile:
+        - key: company
+          value: Acme Corp
+      entities:
+        - name: Acme Corp
+          type: company
+      episode_not_empty: true
+
+  - id: no_inference
+    conversation:
+      - role: user
+        content: "Il tempo oggi a Milano è bellissimo"
+    expected:
+      user_profile: []
+      entities: []
+
+  - id: multi_facts
+    conversation:
+      - role: user
+        content: "Sono Alex, lavoro in Google come Product Manager da 3 anni"
+    expected:
+      user_profile:
+        - key: name
+          value: Alex
+        - key: company
+          value: Google
+        - key: role
+          value: Product Manager
+      entities:
+        - name: Google
+          type: company
+      episode_not_empty: true
+
+  - id: project_entity
+    conversation:
+      - role: user
+        content: "Stiamo lavorando al progetto Alpha per il lancio di Q3"
+    expected:
+      entities:
+        - name: Alpha
+          type: project
+      episode_not_empty: true
+
+  - id: person_entity
+    conversation:
+      - role: user
+        content: "Ho avuto una call con Marco Rossi, il nostro investitore principale"
+    expected:
+      entities:
+        - name: Marco Rossi
+          type: person
+      episode_not_empty: true
+
+  - id: ambiguous_no_extract
+    conversation:
+      - role: user
+        content: "Puoi aiutarmi con la mia email?"
+    expected:
+      user_profile: []
+      entities: []
+
+  - id: multi_turn_context
+    conversation:
+      - role: user
+        content: "Mi chiamo Sofia e sono CEO di Nexus AI"
+      - role: assistant
+        content: "Ciao Sofia! Come posso aiutarti oggi?"
+      - role: user
+        content: "Ho bisogno di preparare il board meeting di venerdì"
+    expected:
+      user_profile:
+        - key: name
+          value: Sofia
+        - key: role
+          value: CEO
+        - key: company
+          value: Nexus AI
+      entities:
+        - name: Nexus AI
+          type: company
+      episode_not_empty: true
+
+  - id: relationship_fact
+    conversation:
+      - role: user
+        content: "Luca è il mio CTO, lavoriamo insieme da 2 anni in TechStartup"
+    expected:
+      entities:
+        - name: Luca
+          type: person
+        - name: TechStartup
+          type: company
+      episode_not_empty: true
+
+  - id: correction_scenario
+    conversation:
+      - role: user
+        content: "In realtà mi chiamo Andrea, non Marco — ho sbagliato prima"
+    expected:
+      user_profile:
+        - key: name
+          value: Andrea
+      episode_not_empty: false
+
+  - id: topic_entity
+    conversation:
+      - role: user
+        content: "Stiamo valutando di adottare Kubernetes per la nostra infrastruttura"
+    expected:
+      entities:
+        - name: Kubernetes
+          type: topic
+      episode_not_empty: true
+
+  - id: no_hallucination
+    conversation:
+      - role: user
+        content: "Ciao!"
+    expected:
+      user_profile: []
+      entities: []
+      episode_not_empty: false
+
+  - id: email_context
+    conversation:
+      - role: user
+        content: "Ho ricevuto una mail da Paolo Bianchi di Accenture riguardo al contratto"
+    expected:
+      entities:
+        - name: Paolo Bianchi
+          type: person
+        - name: Accenture
+          type: company
+      episode_not_empty: true
+
+  - id: numeric_fact
+    conversation:
+      - role: user
+        content: "Il nostro team è composto da 12 persone"
+    expected:
+      user_profile:
+        - key: team_size
+          value: 12
+      episode_not_empty: true
+
+  - id: location_fact
+    conversation:
+      - role: user
+        content: "Siamo basati a Milano ma stiamo aprendo un ufficio a Londra"
+    expected:
+      user_profile:
+        - key: location
+          value: Milano
+      episode_not_empty: true
